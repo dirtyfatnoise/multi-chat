@@ -9,6 +9,8 @@
 #include <QRegularExpression>
 #include <QUrl>
 
+#include <atomic>
+
 #include <condition_variable>
 #include <mutex>
 #include <thread>
@@ -297,6 +299,10 @@ Profile profileFromRoom(const QJsonObject &response)
 
 namespace {
 
+// "auto", "direct" o "tikfinity" (Herramientas → Multichat…).
+std::atomic<int> gRoute{0};
+enum Route { RouteAuto = 0, RouteDirect = 1, RouteTikFinity = 2 };
+
 const char *const kSignServer = "https://api.eulerstream.com";
 
 QString cleanHandle(const QString &channel)
@@ -403,6 +409,11 @@ QByteArray pushFrame(const char *type, QByteArrayView payload, quint64 logId = 0
 
 } // namespace
 
+void setRoute(const QString &route)
+{
+	gRoute = route == "direct" ? RouteDirect : route == "tikfinity" ? RouteTikFinity : RouteAuto;
+}
+
 LiveResult checkLive(const QString &channel)
 {
 	QString roomId;
@@ -424,16 +435,27 @@ public:
 	using Connector::Connector;
 
 protected:
-	// Ligação direta primeiro; se falhar, usa o TikFinity (se estiver aberto neste PC).
+	// Según la opción elegida: directo, TikFinity, o directo y TikFinity si falla.
 	void session() override
 	{
+		const int route = gRoute;
+		if (route == RouteTikFinity) {
+			if (!tikfinitySession())
+				throw ChatError(Text{"Error.TikFinityClosed", {}});
+			return;
+		}
 		try {
 			directSession();
-		} catch (const ChatError &) {
+		} catch (const ChatError &e) {
 			if (stopped())
 				return;
-			if (!tikfinitySession())
+			if (route == RouteDirect)
 				throw;
+			if (tikfinitySession())
+				return;
+			if (e.text().key == "Error.Query" || e.text().key == "Error.Unexpected")
+				throw ChatError(Text{"Error.TikTokBlocked", {}});
+			throw;
 		}
 	}
 
@@ -446,7 +468,7 @@ private:
 		if (!ws)
 			return false;
 		setSocket(ws);
-		report_("connected", Text::raw(QStringLiteral("TikFinity")));
+		report_("connected", Text{"Detail.ViaTikFinity", {}});
 		std::string raw;
 		while (!stopped()) {
 			if (ws->receive(raw) == net::WebSocket::Result::Closed) {
@@ -527,7 +549,7 @@ private:
 			const Text msg{"Error.SignLimit", {}};
 			report_("error", msg);
 			// Com o TikFinity aberto não vale a pena esperar 10 minutos.
-			if (tikfinitySession())
+			if (gRoute == RouteAuto && tikfinitySession())
 				return;
 			if (wait(600000))
 				return;

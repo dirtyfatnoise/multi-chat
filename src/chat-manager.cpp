@@ -1,4 +1,5 @@
 #include "chat-manager.hpp"
+#include "chat/platforms.hpp"
 #include "chat/emotes.hpp"
 #include "platforms-registry.hpp"
 
@@ -74,6 +75,7 @@ void ChatManager::load()
 	demo_ = chat::testMessagesEnabled(cfg);
 	voice_ = tts::VoiceSettings::fromJson(cfg.value("voice").toObject());
 	chat::emotes::setEnabled(cfg.value("thirdPartyEmotes").toBool(true));
+	chat::tiktok::setRoute(cfg.value("tiktokSource").toString("auto"));
 	configure(chat::chatEntriesFromJson(cfg), cfg.value("mode").toString() == "always" ? Mode::Always : Mode::Auto);
 }
 
@@ -154,6 +156,19 @@ void ChatManager::setThirdPartyEmotes(bool on)
 	// Los emotes se piden al conectar: se reconectan los chats que los usan.
 	for (auto &s : sources_)
 		if (s->connector && (s->info.platform == "twitch" || s->info.platform == "kick"))
+			disconnectSource(*s);
+	tick();
+}
+
+void ChatManager::setTiktokSource(const QString &source)
+{
+	if (source == tiktokSource())
+		return;
+	config_.insert("tiktokSource", source);
+	chat::tiktok::setRoute(source);
+	save();
+	for (auto &s : sources_)
+		if (s->connector && s->info.platform == "tiktok")
 			disconnectSource(*s);
 	tick();
 }

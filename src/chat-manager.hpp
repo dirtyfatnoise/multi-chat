@@ -83,6 +83,10 @@ public:
 	// Shows (and reads, if the voice is on) a made-up donation, subscription, gift or raid, a
 	// different one each time, to try the overlays and the voice. Works without test messages on.
 	void sendTestSupport();
+	// How TikTok chat is read ("auto", "direct" or "tikfinity"), saved in config.json as
+	// "tiktokSource". Changing it reconnects the TikTok chats.
+	QString tiktokSource() const { return config_.value("tiktokSource").toString("auto"); }
+	void setTiktokSource(const QString &source);
 	bool thirdPartyEmotes() const { return config_.value("thirdPartyEmotes").toBool(true); }
 	void setThirdPartyEmotes(bool on);
 	void setTestMessages(bool on);

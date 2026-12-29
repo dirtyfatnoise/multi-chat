@@ -136,6 +136,22 @@ public:
 		emotes->setChecked(ChatManager::instance().thirdPartyEmotes());
 		connect(emotes, &QCheckBox::toggled, this, [](bool on) { ChatManager::instance().setThirdPartyEmotes(on); });
 		chatsPageLayout->addWidget(emotes);
+
+		auto *tiktokRow = new QHBoxLayout();
+		auto *tiktokLabel = new QLabel(i18n::tr("Settings.TikTok.Label"), chatsPage);
+		auto *tiktok = new QComboBox(chatsPage);
+		tiktok->addItem(i18n::tr("Settings.TikTok.Auto"), QStringLiteral("auto"));
+		tiktok->addItem(i18n::tr("Settings.TikTok.Direct"), QStringLiteral("direct"));
+		tiktok->addItem(i18n::tr("Settings.TikTok.TikFinity"), QStringLiteral("tikfinity"));
+		tiktok->setToolTip(i18n::tr("Settings.TikTok.Help"));
+		tiktok->setCurrentIndex(qMax(tiktok->findData(ChatManager::instance().tiktokSource()), 0));
+		tiktokLabel->setBuddy(tiktok);
+		connect(tiktok, &QComboBox::currentIndexChanged, this, [tiktok](int) {
+			ChatManager::instance().setTiktokSource(tiktok->currentData().toString());
+		});
+		tiktokRow->addWidget(tiktokLabel);
+		tiktokRow->addWidget(tiktok, 1);
+		chatsPageLayout->addLayout(tiktokRow);
 		chatsPageLayout->addStretch(1);
 
 		// Shortcuts that used to be Tools menu entries or a text telling where to click.
@@ -715,8 +731,11 @@ private:
 				    i18n::tr("Dock.Viewers").arg(ui::formatCount(viewers));
 		r.live->setText(liveText);
 		r.live->setVisible(!liveText.isEmpty());
-		r.detail->setText(status == "error" ? detail : QString());
-		r.detail->setVisible(status == "error" && !detail.isEmpty());
+		// TikTok also says which way it connected ("via TikFinity").
+		const bool showDetail =
+			status == "error" || (status == "connected" && valid && info.platform == "tiktok");
+		r.detail->setText(showDetail ? detail : QString());
+		r.detail->setVisible(showDetail && !detail.isEmpty());
 		r.widget->setToolTip(detail);
 		// Paused rows look dimmed, but the switch and the remove button keep working.
 		const QPalette::ColorRole nameRole = chatEntry.enabled ? QPalette::WindowText : QPalette::PlaceholderText;

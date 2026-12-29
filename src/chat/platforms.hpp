@@ -221,6 +221,9 @@ std::shared_ptr<Connector> create(const SourceInfo &source, Connector::PostFn po
 } // namespace youtube
 
 namespace tiktok {
+// How to read the TikTok chat: "auto" (direct, TikFinity if it fails), "direct" or "tikfinity".
+// Applies to the connections made from then on.
+void setRoute(const QString &route);
 // Lector mínimo de protobuf (formato binario de TikTok LIVE).
 class Proto {
 public:
