@@ -534,6 +534,13 @@ private:
 				return {};
 			return makeMessage("tiktok", source_.channel, author, QJsonArray{textPart(content)}, o);
 		}
+		// Seguidores y compartidos: línea destacada en el chat.
+		if (event == "follow" || event == "share") {
+			o.kind = "highlight";
+			o.system = author + (event == "follow" ? QString::fromUtf8(" começou a seguir")
+							       : QString::fromUtf8(" partilhou a live"));
+			return makeMessage("tiktok", source_.channel, author, QJsonArray(), o);
+		}
 		if (event != "gift")
 			return {};
 		// Presentes em série (tipo 1): só o último conta.
