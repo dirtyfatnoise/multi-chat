@@ -10,6 +10,7 @@
 #include <QUrl>
 
 #include <atomic>
+#include <chrono>
 
 #include <condition_variable>
 #include <mutex>
@@ -303,6 +304,17 @@ namespace {
 std::atomic<int> gRoute{0};
 enum Route { RouteAuto = 0, RouteDirect = 1, RouteTikFinity = 2 };
 
+// Espectadores que envía TikFinity (evento "roomUser"), por si TikTok rechaza la consulta
+// directa. Caducan a los dos minutos sin avisos.
+std::atomic<int> gTikfinityViewers{-1};
+std::atomic<long long> gTikfinityViewersAt{0};
+
+long long steadySeconds()
+{
+	using namespace std::chrono;
+	return duration_cast<seconds>(steady_clock::now().time_since_epoch()).count();
+}
+
 const char *const kSignServer = "https://api.eulerstream.com";
 
 QString cleanHandle(const QString &channel)
@@ -418,7 +430,13 @@ LiveResult checkLive(const QString &channel)
 {
 	QString roomId;
 	Text error;
-	return fetchRoom(channel, roomId, error);
+	LiveResult r = fetchRoom(channel, roomId, error);
+	const int viewers = gTikfinityViewers;
+	if (r.viewers < 0 && viewers >= 0 && steadySeconds() - gTikfinityViewersAt < 120) {
+		r.live = 1;
+		r.viewers = viewers;
+	}
+	return r;
 }
 
 Profile fetchProfile(const QString &channel)
@@ -474,14 +492,24 @@ private:
 			if (ws->receive(raw) == net::WebSocket::Result::Closed) {
 				if (stopped())
 					break;
+				gTikfinityViewers = -1;
 				throw ChatError(Text{"Error.Closed", {"TikFinity"}});
 			}
 			const QJsonObject json =
 				QJsonDocument::fromJson(QByteArray(raw.data(), qsizetype(raw.size()))).object();
+			if (json.value("event").toString() == "roomUser") {
+				const int viewers = json.value("data").toObject().value("viewerCount").toInt(-1);
+				if (viewers >= 0) {
+					gTikfinityViewers = viewers;
+					gTikfinityViewersAt = steadySeconds();
+				}
+				continue;
+			}
 			const QJsonObject m = tikfinityMessage(json);
 			if (!m.isEmpty())
 				post_(m);
 		}
+		gTikfinityViewers = -1;
 		return true;
 	}
 
