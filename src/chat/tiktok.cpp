@@ -4,6 +4,7 @@
 #include "platforms.hpp"
 #include "message.hpp"
 
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QRegularExpression>
 #include <QUrl>
@@ -385,7 +386,84 @@ public:
 	using Connector::Connector;
 
 protected:
+	// Ligação direta primeiro; se falhar, usa o TikFinity (se estiver aberto neste PC).
 	void session() override
+	{
+		try {
+			directSession();
+		} catch (const ChatError &) {
+			if (stopped())
+				return;
+			if (!tikfinitySession())
+				throw;
+		}
+	}
+
+private:
+	// Lê a API local do TikFinity Desktop. Devolve false se o TikFinity não estiver aberto.
+	bool tikfinitySession()
+	{
+		std::string error;
+		auto ws = net::connectWebSocket("ws://127.0.0.1:21213/", {}, error);
+		if (!ws)
+			return false;
+		setSocket(ws);
+		report_("connected", Text::raw(QStringLiteral("TikFinity")));
+		std::string raw;
+		while (!stopped()) {
+			if (ws->receive(raw) == net::WebSocket::Result::Closed) {
+				if (stopped())
+					break;
+				throw ChatError(Text{"Error.Closed", {"TikFinity"}});
+			}
+			const QJsonObject json =
+				QJsonDocument::fromJson(QByteArray(raw.data(), qsizetype(raw.size()))).object();
+			const QJsonObject m = tikfinityMessage(json);
+			if (!m.isEmpty())
+				post_(m);
+		}
+		return true;
+	}
+
+	QJsonObject tikfinityMessage(const QJsonObject &json) const
+	{
+		const QString event = json.value("event").toString();
+		const QJsonObject d = json.value("data").toObject();
+		QString author = d.value("nickname").toString();
+		if (author.isEmpty())
+			author = d.value("uniqueId").toString();
+		if (author.isEmpty())
+			return {};
+		MessageOptions o;
+		o.avatar = d.value("profilePictureUrl").toString();
+		if (d.value("isModerator").toBool())
+			o.badges << "moderator";
+		if (d.value("isSubscriber").toBool())
+			o.badges << "subscriber";
+		if (event == "chat") {
+			const QString content = d.value("comment").toString();
+			if (content.isEmpty())
+				return {};
+			return makeMessage("tiktok", source_.channel, author, QJsonArray{textPart(content)}, o);
+		}
+		if (event != "gift")
+			return {};
+		// Presentes em série (tipo 1): só o último conta.
+		if (d.value("giftType").toInt() == 1 && !d.value("repeatEnd").toBool())
+			return {};
+		const int repeat = qMax(d.value("repeatCount").toInt(), 1);
+		const int diamonds = d.value("diamondCount").toInt();
+		const QString name = d.value("giftName").toString();
+		const QString count = repeat > 1 ? QStringLiteral("%1× ").arg(repeat) : QString();
+		o.kind = "highlight";
+		if (diamonds > 0)
+			o.amount = QStringLiteral("%1 💎").arg(qint64(diamonds) * repeat);
+		o.systemText = name.isEmpty() ? Text{"Event.GiftUnnamed", {author, count}}
+					      : Text{"Event.Gift", {author, count, name}};
+		return makeMessage("tiktok", source_.channel, author, QJsonArray(), o);
+	}
+
+	void directSession()
 	{
 		QString roomId;
 		Text error;
@@ -410,6 +488,9 @@ protected:
 			// Límite diario del servicio gratuito: no tiene sentido reintentar enseguida.
 			const Text msg{"Error.SignLimit", {}};
 			report_("error", msg);
+			// Com o TikFinity aberto não vale a pena esperar 10 minutos.
+			if (tikfinitySession())
+				return;
 			if (wait(600000))
 				return;
 			throw ChatError(msg);
