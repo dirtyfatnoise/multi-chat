@@ -304,6 +304,33 @@ QString cleanHandle(const QString &channel)
 	return channel.startsWith('@') ? channel.mid(1) : channel;
 }
 
+// Alternativa cuando api-live responde 403: la página /@usuario/live trae los mismos datos
+// (usuario y sala) en el JSON de SIGI_STATE. Se devuelven con la forma {"data": ...} de api-live.
+QJsonObject roomFromLivePage(const QString &channel)
+{
+	const QString url = "https://www.tiktok.com/@" +
+			    QString::fromLatin1(QUrl::toPercentEncoding(cleanHandle(channel))) + "/live";
+	const net::Response res = net::get(url.toStdString(), {{"Accept", "text/html,application/xhtml+xml"},
+							       {"Accept-Language", "en-US,en;q=0.9"}});
+	if (!res.ok())
+		return {};
+	const QByteArray body = QByteArray::fromStdString(res.body);
+	const qsizetype tag = body.indexOf("id=\"SIGI_STATE\"");
+	const qsizetype begin = tag < 0 ? -1 : body.indexOf('>', tag);
+	const qsizetype end = begin < 0 ? -1 : body.indexOf("</script>", begin);
+	if (end < 0)
+		return {};
+	const QJsonObject info = QJsonDocument::fromJson(body.mid(begin + 1, end - begin - 1))
+					 .object()
+					 .value("LiveRoom")
+					 .toObject()
+					 .value("liveRoomUserInfo")
+					 .toObject();
+	if (info.value("user").toObject().value("roomId").toString().isEmpty())
+		return {};
+	return QJsonObject{{"data", info}};
+}
+
 // On failure `error` is the full user-facing text.
 LiveResult fetchRoom(const QString &channel, QString &roomId, Text &error, Profile *profile = nullptr)
 {
@@ -312,6 +339,18 @@ LiveResult fetchRoom(const QString &channel, QString &roomId, Text &error, Profi
 			    QString::fromLatin1(QUrl::toPercentEncoding(cleanHandle(channel)));
 	net::Response res = net::get(url.toStdString(), {{"Accept", "application/json"},
 							 {"Referer", "https://www.tiktok.com/"}});
+	QJsonObject json;
+	if (res.ok())
+		json = QJsonDocument::fromJson(QByteArray::fromStdString(res.body)).object();
+	const bool userNotFound = json.value("message").toString() == "user_not_found";
+	if (!userNotFound && !json.value("data").isObject()) {
+		const QJsonObject page = roomFromLivePage(channel);
+		if (!page.isEmpty()) {
+			if (profile)
+				*profile = profileFromRoom(page);
+			return parseRoom(page, roomId);
+		}
+	}
 	if (!res.ok()) {
 		error = Text{"Error.Query", {QStringLiteral("TikTok"), res.status ? QStringLiteral("HTTP %1").arg(res.status)
 										 : QString::fromStdString(res.error)}};
@@ -319,8 +358,7 @@ LiveResult fetchRoom(const QString &channel, QString &roomId, Text &error, Profi
 			profile->failed = isLookupFailure(res.status);
 		return {};
 	}
-	const QJsonObject json = QJsonDocument::fromJson(QByteArray::fromStdString(res.body)).object();
-	if (json.value("message").toString() == "user_not_found") {
+	if (userNotFound) {
 		error = Text{"Error.TikTokNoUser", {}};
 		return {};
 	}
